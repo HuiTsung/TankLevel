@@ -1,8 +1,11 @@
 services:
   tanklevel:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # 預設直接從 GitHub Container Registry 拉取映像（免上傳原始碼）
+    # 如需本地自行從原始碼建置，請註解 image 並取消下方 build 區塊註解
+    image: ghcr.io/huitsung/tanklevel:latest
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: tanklevel
     restart: unless-stopped
     ports:

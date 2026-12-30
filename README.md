@@ -33,13 +33,19 @@
 
 ## 一、飛牛 NAS（fnOS）Docker 佈署
 
-1. 將整個專案資料夾上傳至飛牛 NAS（例如 `/vol1/1000/docker/tanklevel`）。
-2. 在飛牛 **Docker → Compose** 新增專案，選擇此資料夾內的 `docker-compose.yml`。
+### 方式 A（推薦）：直接從 GitHub（GHCR）拉取映像，免上傳原始碼
+本專案已配置 GitHub Actions（[.github/workflows/docker-publish.yml](.github/workflows/docker-publish.yml)），每次推送至 `main` 或建立 `v*` 標籤時，會自動執行測試並發布支援 `amd64` / `arm64` 的映像至 `ghcr.io/huitsung/tanklevel:latest`。
+
+1. （首次設定）待 GitHub Actions 建置完成後，若倉庫為 Private，請至 GitHub 頁面 → `Packages` → `tanklevel` → `Package settings` 將可見度改為 **Public**（或於飛牛 Docker 登入 GHCR Personal Access Token）。
+2. 在飛牛 **Docker → Compose** 新增專案，直接貼上 [docker-compose.yml](docker-compose.yml) 內容即可（不需上傳程式碼資料夾）。
 3. （強烈建議）於環境變數調整預設密碼與連接埠：
    - `ADMIN_PASSWORD`：初始管理員密碼（預設 `admin123`；進入網頁設定後也可隨時修改）
    - `TANKLEVEL_PORT`：對外連接埠（預設 `8080`）
-4. 啟動後開啟瀏覽器前往 `http://<飛牛NAS-IP>:8080` 即可使用。
-5. 所有設定、感測器校正、歷史水位（預設保留 90 天）與警報紀錄皆保存於 `./data/tanklevel.db`，更新容器不會遺失資料。
+4. 啟動後開啟瀏覽器前往 `http://<飛牛NAS-IP>:8080`（或反向代理網址 `https://tank.mini.edu.kg`）即可使用。
+5. 所有設定、感測器校正、歷史水位（預設保留 90 天）與警報紀錄皆保存於 `./data/tanklevel.db`，日後只需在飛牛重新拉取最新映像並重建容器即可無痛升級。
+
+### 方式 B：從原始碼本機建置
+若想自行修改並於飛牛本機編譯映像，請上傳整個專案資料夾，將 `docker-compose.yml` 內的 `image:` 註解並取消 `build:` 區塊註解後啟動。
 
 ---
 
