@@ -10,13 +10,18 @@
 
 #include "config.h"
 #include "display_ui.h"
+#include "homekit_bridge.h"
 
 static TFT_eSPI tft = TFT_eSPI();
 static DisplayUI ui(tft);
 static Preferences prefs;
+static HomeKitBridge homekitBridge;
 
 static String serverUrl = DEFAULT_SERVER_URL;
 static uint32_t pollIntervalSec = DEFAULT_POLL_SEC;
+static bool hkEnabled = DEFAULT_HK_ENABLED;
+static uint8_t hkTankCount = DEFAULT_HK_TANKS;
+static String hkPairingCode = DEFAULT_HK_CODE;
 
 static DisplayData currentData;
 static bool hasEverFetched = false;
@@ -56,10 +61,30 @@ static void setScreenOn(bool on) {
     }
 }
 
+static bool isValidPairingCode(const String& code) {
+    if (code.length() != 8) return false;
+    for (size_t i = 0; i < 8; i++) {
+        if (!isdigit((unsigned char)code[i])) return false;
+    }
+    return true;
+}
+
+static void formatPairingCode(const String& code, char* out, size_t outSize) {
+    if (isValidPairingCode(code)) {
+        snprintf(out, outSize, "%c%c%c-%c%c-%c%c%c",
+                 code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7]);
+    } else {
+        strlcpy(out, "466-37-726", outSize);
+    }
+}
+
 static void loadConfig() {
     prefs.begin(NVS_NAMESPACE, true);
     serverUrl = prefs.getString("server_url", DEFAULT_SERVER_URL);
     pollIntervalSec = prefs.getUInt("poll_sec", DEFAULT_POLL_SEC);
+    hkEnabled = prefs.getBool("hk_en", DEFAULT_HK_ENABLED);
+    hkTankCount = prefs.getUChar("hk_tanks", DEFAULT_HK_TANKS);
+    hkPairingCode = prefs.getString("hk_code", DEFAULT_HK_CODE);
     prefs.end();
 
     serverUrl.trim();
@@ -70,9 +95,20 @@ static void loadConfig() {
         serverUrl = DEFAULT_SERVER_URL;
     }
     pollIntervalSec = constrain(pollIntervalSec, MIN_POLL_SEC, MAX_POLL_SEC);
+    hkTankCount = (uint8_t)constrain((int)hkTankCount, 1, 4);
+    hkPairingCode.trim();
+    if (!isValidPairingCode(hkPairingCode)) {
+        hkPairingCode = DEFAULT_HK_CODE;
+    }
 }
 
-static void saveConfig(const String& url, uint32_t pollSec) {
+static void saveConfig(
+    const String& url,
+    uint32_t pollSec,
+    bool enableHk,
+    uint8_t tanks,
+    const String& code
+) {
     String clean = url;
     clean.trim();
     while (clean.endsWith("/")) {
@@ -80,14 +116,27 @@ static void saveConfig(const String& url, uint32_t pollSec) {
     }
     if (clean.isEmpty()) clean = DEFAULT_SERVER_URL;
     pollSec = constrain(pollSec, MIN_POLL_SEC, MAX_POLL_SEC);
+    tanks = (uint8_t)constrain((int)tanks, 1, 4);
+    String cleanCode = code;
+    cleanCode.trim();
+    cleanCode.replace("-", "");
+    if (!isValidPairingCode(cleanCode)) {
+        cleanCode = DEFAULT_HK_CODE;
+    }
 
     prefs.begin(NVS_NAMESPACE, false);
     prefs.putString("server_url", clean);
     prefs.putUInt("poll_sec", pollSec);
+    prefs.putBool("hk_en", enableHk);
+    prefs.putUChar("hk_tanks", tanks);
+    prefs.putString("hk_code", cleanCode);
     prefs.end();
 
     serverUrl = clean;
     pollIntervalSec = pollSec;
+    hkEnabled = enableHk;
+    hkTankCount = tanks;
+    hkPairingCode = cleanCode;
 }
 
 static void startConfigPortal(bool forcePortal) {
@@ -99,12 +148,22 @@ static void startConfigPortal(bool forcePortal) {
     wm.setConfigPortalTimeout(180);
 
     char pollStr[12];
+    char hkEnStr[4];
+    char hkTanksStr[4];
     snprintf(pollStr, sizeof(pollStr), "%lu", (unsigned long)pollIntervalSec);
+    snprintf(hkEnStr, sizeof(hkEnStr), "%d", hkEnabled ? 1 : 0);
+    snprintf(hkTanksStr, sizeof(hkTanksStr), "%u", (unsigned)hkTankCount);
 
     WiFiManagerParameter pServer("server_url", "Server URL (http://IP:8080 or https://domain)", serverUrl.c_str(), 160);
     WiFiManagerParameter pPoll("poll_sec", "Poll Interval (sec, 2-300)", pollStr, 8);
+    WiFiManagerParameter pHkEn("hk_en", "HomeKit Bridge (1=On, 0=Off for 2nd unit)", hkEnStr, 2);
+    WiFiManagerParameter pHkTanks("hk_tanks", "HomeKit Tank Count (1-4)", hkTanksStr, 2);
+    WiFiManagerParameter pHkCode("hk_code", "HomeKit Setup Code (8 digits)", hkPairingCode.c_str(), 12);
     wm.addParameter(&pServer);
     wm.addParameter(&pPoll);
+    wm.addParameter(&pHkEn);
+    wm.addParameter(&pHkTanks);
+    wm.addParameter(&pHkCode);
 
     bool ok = false;
     if (forcePortal) {
@@ -120,15 +179,31 @@ static void startConfigPortal(bool forcePortal) {
     if (newPoll < MIN_POLL_SEC || newPoll > MAX_POLL_SEC) {
         newPoll = DEFAULT_POLL_SEC;
     }
+    bool newHkEn = (atoi(pHkEn.getValue()) != 0);
+    uint8_t newHkTanks = (uint8_t)constrain(atoi(pHkTanks.getValue()), 1, 4);
+    String newHkCode = String(pHkCode.getValue());
     if (!newUrl.isEmpty()) {
-        saveConfig(newUrl, newPoll);
+        saveConfig(newUrl, newPoll, newHkEn, newHkTanks, newHkCode);
+    }
+
+    if (forcePortal && ok) {
+        // Restart cleanly so HomeKit bridge topology reflects updated settings
+        ui.renderBoot("Config Saved", "Restarting...");
+        delay(800);
+        ESP.restart();
     }
 
     if (!ok) {
         Serial.println("[WiFi] Portal timed out or failed");
         ui.renderError("Wi-Fi DISCONNECTED", "Press Reset or hold BTN1", serverUrl.c_str());
     } else {
-        Serial.printf("[WiFi] Connected! IP=%s Server=%s\n", WiFi.localIP().toString().c_str(), serverUrl.c_str());
+        Serial.printf(
+            "[WiFi] Connected! IP=%s Server=%s HK=%d(%u)\n",
+            WiFi.localIP().toString().c_str(),
+            serverUrl.c_str(),
+            hkEnabled ? 1 : 0,
+            (unsigned)hkTankCount
+        );
     }
 }
 
@@ -235,6 +310,7 @@ static bool fetchDisplayData() {
     }
     hasEverFetched = true;
     lastSuccessMs = millis();
+    homekitBridge.update(currentData, false);
     return true;
 }
 
@@ -363,11 +439,28 @@ void setup() {
     ui.renderBoot("Initializing...", serverUrl.c_str());
 
     startConfigPortal(false);
+
+    if (hkEnabled && WiFi.status() == WL_CONNECTED) {
+        char formattedPin[16];
+        char pinLine[32];
+        formatPairingCode(hkPairingCode, formattedPin, sizeof(formattedPin));
+        snprintf(pinLine, sizeof(pinLine), "HK PIN: %s", formattedPin);
+        ui.renderBoot("HomeKit Bridge Ready", pinLine);
+        delay(1500);
+        homekitBridge.begin(
+            WiFi.SSID().c_str(),
+            WiFi.psk().c_str(),
+            hkPairingCode.c_str(),
+            hkTankCount
+        );
+    }
+
     lastPollMs = 0;
 }
 
 void loop() {
     handleButtons();
+    homekitBridge.poll();
 
     unsigned long now = millis();
 
@@ -377,21 +470,27 @@ void loop() {
         WiFi.reconnect();
     }
 
-    // Pause HTTP polling and UI refresh while screen is OFF to save power
-    if (!screenOn) {
-        delay(20);
+    // Pause HTTP polling while screen is OFF only on secondary units without HomeKit
+    if (!screenOn && !homekitBridge.isStarted()) {
+        delay(10);
         return;
     }
 
-    // Periodic API poll
+    // Periodic API poll (keeps HomeKit updated even while screen is OFF)
     if (lastPollMs == 0 || (now - lastPollMs >= pollIntervalSec * 1000UL)) {
         lastPollMs = now;
         fetchDisplayData();
-        redraw();
+        bool stale = !hasEverFetched || ((millis() - lastSuccessMs) > (pollIntervalSec * 3000UL + 5000UL));
+        if (stale && homekitBridge.isStarted()) {
+            homekitBridge.update(currentData, true);
+        }
+        if (screenOn) {
+            redraw();
+        }
     }
 
-    // Carousel rotation
-    if (viewMode == ViewMode::CAROUSEL && currentData.tankCount > 1) {
+    // Carousel rotation (only when screen is ON)
+    if (screenOn && viewMode == ViewMode::CAROUSEL && currentData.tankCount > 1) {
         if (now - lastCarouselMs >= CAROUSEL_INTERVAL_MS) {
             lastCarouselMs = now;
             focusTankIndex = (focusTankIndex + 1) % currentData.tankCount;
@@ -399,5 +498,5 @@ void loop() {
         }
     }
 
-    delay(20);
+    delay(10);
 }

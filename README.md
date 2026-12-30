@@ -92,9 +92,9 @@ python tools/modbus_simulator.py --port 15060 --slave-id 1,2 --mode static --ma 
 
 ---
 
-## 四、LILYGO T-Display-S3（1.9 吋）顯示器
+## 四、LILYGO T-Display-S3（1.9 吋）顯示器與 Apple HomeKit
 
-詳細編譯燒錄與配網步驟請參閱 [firmware/t-display-s3/README.md](firmware/t-display-s3/README.md)。
+支援與飛牛同區網（HTTP）或異地反向代理（`https://tank.mini.edu.kg`）連線，並內建 **HomeSpan 原生 Apple HomeKit 橋接**（可於配網頁切換開關，多台共存不重複）。詳細編譯燒錄、配網與 HomeKit 配對步驟請參閱 [firmware/t-display-s3/README.md](firmware/t-display-s3/README.md)。
 
 ---
 

@@ -28,3 +28,10 @@ static constexpr uint32_t DEBOUNCE_MS = 50;
 
 // Backlight brightness when screen is ON (0-255)
 static constexpr uint8_t BL_BRIGHTNESS_ON = 255;
+
+// Apple HomeKit (HomeSpan) defaults
+// Set DEFAULT_HK_ENABLED to false (or set "0" in WiFiManager portal) on secondary displays
+// so multiple T-Display-S3 units do not register duplicate tanks in Apple Home.
+static constexpr bool DEFAULT_HK_ENABLED = true;
+static constexpr uint8_t DEFAULT_HK_TANKS = 1;
+static constexpr const char* DEFAULT_HK_CODE = "46637726"; // Pairing PIN: 466-37-726
