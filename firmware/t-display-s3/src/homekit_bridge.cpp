@@ -39,46 +39,6 @@ struct TankHumidityService : Service::HumiditySensor {
     }
 };
 
-struct TankAlarmService : Service::LeakSensor {
-    SpanCharacteristic* leak;
-    SpanCharacteristic* active;
-    SpanCharacteristic* fault;
-    bool lastActive = false;
-    uint8_t lastFault = 1;
-    uint8_t lastLeak = 0;
-
-    TankAlarmService() : Service::LeakSensor() {
-        leak = new Characteristic::LeakDetected(Characteristic::LeakDetected::NOT_DETECTED);
-        active = new Characteristic::StatusActive(false);
-        fault = new Characteristic::StatusFault(1);
-    }
-
-    void apply(bool isActive, bool isFault, bool isAlarm) {
-        uint8_t faultVal = isFault ? 1 : 0;
-        uint8_t leakVal = isAlarm ? Characteristic::LeakDetected::DETECTED
-                                  : Characteristic::LeakDetected::NOT_DETECTED;
-        if (lastActive != isActive) {
-            active->setVal(isActive);
-            lastActive = isActive;
-        }
-        if (lastFault != faultVal) {
-            fault->setVal(faultVal);
-            lastFault = faultVal;
-        }
-        if (lastLeak != leakVal) {
-            leak->setVal(leakVal);
-            lastLeak = leakVal;
-        }
-    }
-};
-
-static bool statusIsAlarm(const char* status) {
-    return strcmp(status, "high_alarm") == 0 ||
-           strcmp(status, "low_alarm") == 0 ||
-           strcmp(status, "sensor_fault") == 0 ||
-           strcmp(status, "comm_error") == 0;
-}
-
 static bool statusIsFault(const char* status) {
     return strcmp(status, "sensor_fault") == 0 ||
            strcmp(status, "comm_error") == 0 ||
@@ -111,9 +71,9 @@ void HomeKitBridge::begin(
         new Characteristic::Manufacturer("TankLevel");
         new Characteristic::Model("T-Display-S3");
         new Characteristic::SerialNumber("TL-BRIDGE-01");
-        new Characteristic::FirmwareRevision("1.2.0");
+        new Characteristic::FirmwareRevision("1.2.1");
 
-    // Bridged tank accessories (1..4)
+    // Bridged tank accessories (1..4): water level percentage only (HumiditySensor)
     for (uint8_t i = 0; i < _tankCount; i++) {
         char nameBuf[24];
         char serialBuf[20];
@@ -127,10 +87,9 @@ void HomeKitBridge::begin(
             new Characteristic::Manufacturer("TankLevel");
             new Characteristic::Model("LoRa-4-20mA");
             new Characteristic::SerialNumber(serialBuf);
-            new Characteristic::FirmwareRevision("1.2.0");
+            new Characteristic::FirmwareRevision("1.2.1");
 
           _humidityServices[i] = new TankHumidityService();
-          _alarmServices[i] = new TankAlarmService();
     }
 
     _started = true;
@@ -147,12 +106,11 @@ void HomeKitBridge::update(const DisplayData& data, bool stale) {
     if (!_started) return;
 
     for (uint8_t i = 0; i < _tankCount; i++) {
-        if (_humidityServices[i] == nullptr || _alarmServices[i] == nullptr) {
+        if (_humidityServices[i] == nullptr) {
             continue;
         }
         if (stale || !data.valid) {
             _humidityServices[i]->apply(false, true, 0.0f);
-            _alarmServices[i]->apply(false, true, false);
             continue;
         }
 
@@ -171,13 +129,10 @@ void HomeKitBridge::update(const DisplayData& data, bool stale) {
 
         if (matched == nullptr) {
             _humidityServices[i]->apply(false, false, 0.0f);
-            _alarmServices[i]->apply(false, false, false);
             continue;
         }
 
         bool fault = statusIsFault(matched->status) || !matched->hasValue;
-        bool alarm = statusIsAlarm(matched->status);
         _humidityServices[i]->apply(true, fault, matched->hasValue ? matched->pct : 0.0f);
-        _alarmServices[i]->apply(true, fault, alarm);
     }
 }

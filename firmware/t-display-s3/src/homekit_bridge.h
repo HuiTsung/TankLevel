@@ -5,7 +5,6 @@
 #include "display_ui.h"
 
 struct TankHumidityService;
-struct TankAlarmService;
 
 class HomeKitBridge {
 public:
@@ -18,5 +17,4 @@ private:
     bool _started = false;
     uint8_t _tankCount = 0;
     TankHumidityService* _humidityServices[4] = {nullptr, nullptr, nullptr, nullptr};
-    TankAlarmService* _alarmServices[4] = {nullptr, nullptr, nullptr, nullptr};
 };

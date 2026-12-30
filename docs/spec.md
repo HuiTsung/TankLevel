@@ -130,7 +130,7 @@
 - 通訊模式：支援 `http://` 與 `https://`（`WiFiClientSecure`）自動切換並跟隨轉址，可連線區網位址或 Lucky 反向代理網域；定時透過 `GET /api/display` 取得精簡顯示資料，並可由實體按鍵呼叫 `POST /api/scan` 觸發後端即時掃描（再立即重拉 `GET /api/display`）。
 - **Apple HomeKit 橋接（HomeSpan `^1.9.1`）**：
   - 使用官方 `default_16MB.csv`（雙 6.25MB OTA app 分區）以容納 HomeSpan + WiFiClientSecure + TFT_eSPI + WiFiManager。
-  - 以 `Category::Bridges` 建立 `TankLevel Bridge`，依 NVS 設定的 `hk_tanks`（1–4）建立子配件，每座水塔掛載 `HumiditySensor`（`0–100%` 顯示水位）與 `LeakSensor`（觸發高/低水位與斷線/通訊異常推播）。
+  - 以 `Category::Bridges` 建立 `TankLevel Bridge`，依 NVS 設定的 `hk_tanks`（1–4）建立子配件，每座水塔僅掛載 `HumiditySensor`（`0–100%` 顯示即時水位百分比）。
   - WiFiManager 提供 `hk_en` 開關（`1=開啟`、`0=關閉`），讓多台 T-Display-S3 共存時僅指定 1 台橋接至 HomeKit，避免「家庭」App 重複出現。
 - 螢幕省電控制：透過關閉背光 PWM 與 ST7789V 休眠指令（`DISPOFF 0x28` + `SLPIN 0x10`）關閉螢幕，不拉低 `PIN_POWER_ON (GPIO15)` 以確保電池供電穩定；未啟用 HomeKit 的副機在關螢幕期間暫停週期性 HTTP 輪詢，啟用 HomeKit 的主機仍維持背景更新與警報推播。
 - 橫式 320×170 雙緩衝（`TFT_eSprite`）防閃爍：
