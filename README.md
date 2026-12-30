@@ -1,0 +1,105 @@
+# TankLevel 水塔水位監測系統
+
+一套專為 **4–20mA 水位感測器 + 艾莫迅 `LORA-MODBUS-4AI` + `LORA-ETH` Gateway** 打造的水塔水位監測系統，支援電腦/手機響應式網頁、歷史趨勢圖、高低水位警報、**LILYGO T-Display-S3（1.9 吋）** 顯示器（支援實體按鍵強制掃描與開關螢幕）與 **飛牛 NAS（fnOS）Docker** 單容器佈署。
+
+---
+
+## 系統架構
+
+```text
+[水位感測器 0–3M, 4–20mA] (1~4 顆)
+         │
+         ▼
+[LORA-MODBUS-4AI] (FC04, 0x0000~0x0003, 0–20mA ↔ 0–4095)
+         │ LoRa 無線
+         ▼
+[LORA-ETH Gateway] (預設 192.168.100.50:506, 同時僅支援 1 路 Client)
+         │ Modbus TCP
+         ▼
+[飛牛 Docker 單一容器：FastAPI + pymodbus + SQLite(WAL) + React/Vite]
+     ├──► Web 儀表板（電腦 / 手機 RWD, WebSocket 即時推播）
+     └──► GET /api/display · POST /api/scan ──► [LILYGO T-Display-S3 1.9" 顯示器]
+```
+
+## 專案目錄
+- `backend/`：Python FastAPI 後端、`pymodbus` 單連線輪詢、模擬器驅動、SQLite 資料庫與測試套件。
+- `frontend/`：React + TypeScript + Vite + Tailwind CSS v4 儀表板與密碼保護設定頁。
+- `firmware/t-display-s3/`：LILYGO T-Display-S3 PlatformIO 韌體（內建 WiFiManager 手機配網）。
+- `tools/modbus_simulator.py`：獨立 Modbus TCP 模擬器（模擬 `LORA-ETH` + `LORA-MODBUS-4AI`）。
+- `docs/spec.md`：系統規格書（其餘為原廠硬體手冊與示意圖）。
+- `Dockerfile` / `docker-compose.yml`：飛牛 NAS 單容器佈署檔。
+
+---
+
+## 一、飛牛 NAS（fnOS）Docker 佈署
+
+1. 將整個專案資料夾上傳至飛牛 NAS（例如 `/vol1/1000/docker/tanklevel`）。
+2. 在飛牛 **Docker → Compose** 新增專案，選擇此資料夾內的 `docker-compose.yml`。
+3. （強烈建議）於環境變數調整預設密碼與連接埠：
+   - `ADMIN_PASSWORD`：初始管理員密碼（預設 `admin123`；進入網頁設定後也可隨時修改）
+   - `TANKLEVEL_PORT`：對外連接埠（預設 `8080`）
+4. 啟動後開啟瀏覽器前往 `http://<飛牛NAS-IP>:8080` 即可使用。
+5. 所有設定、感測器校正、歷史水位（預設保留 90 天）與警報紀錄皆保存於 `./data/tanklevel.db`，更新容器不會遺失資料。
+
+---
+
+## 二、硬體採購期間：雙軌模擬測試
+
+### 方式 A：網頁內建模擬模式（預設啟動）
+1. 點擊右上角鎖頭「設定」，輸入管理員密碼（預設 `admin123`）。
+2. 切換至 **「模擬測試控制台」** 分頁，可針對槽位 1–4 切換：
+   - **自動波動**：模擬自然進水與用水波形
+   - **手動拉桿**：即時拖拉 0–100% 測試高低水位警報
+   - **模擬斷線**：回傳 `< 3.5mA` 原始值驗證 `感測器斷線` 告警
+   - **模擬逾時**：模擬 Modbus 無回應驗證 `通訊異常` 告警
+
+### 方式 B：獨立 Python Modbus TCP 封包模擬器
+於開發電腦執行（需安裝 `pymodbus==3.8.6`）：
+
+```bash
+python tools/modbus_simulator.py --host 0.0.0.0 --port 15060 --slave-id 1 --mode wave
+```
+
+或模擬固定電流（AI0=12mA, AI1=8mA, AI2=16mA, AI3=4mA）：
+
+```bash
+python tools/modbus_simulator.py --port 15060 --slave-id 1,2 --mode static --ma 12.0,8.0,16.0,4.0
+```
+
+接著在網頁設定頁將 Gateway 位址指向該模擬器 IP 與 Port，按「測試讀取 FC04」驗證封包解析，再切換為「真實 Modbus TCP」模式即可做端對端實測。
+
+---
+
+## 三、硬體到位後：現場切換真實 Modbus TCP 檢查表
+
+1. **接線與供電**：
+   - 水位感測器（0–3M, 4–20mA）依序接入 `LORA-MODBUS-4AI` 的 `AI0–AI3` 與共地端子，撥碼開關切至 **電流輸入（0–20mA）**。
+2. **Gateway 與 4AI 配對**：
+   - 登入 `LORA-ETH` 網頁，啟用 **MODBUS TCP 模式**（Port 預設 `506`），設定固定 IP（如 `192.168.100.50`）並**關閉其他 TCP Server/Client 模式**避免衝突。
+   - 確認 `LORA-ETH` 與 `LORA-MODBUS-4AI` 的 LoRa **頻率、擴頻因子、頻寬** 匹配（可參考 `docs/` 原廠手冊與配置影片）。
+3. **網頁端測試與切換**：
+   - 進入「設定 → 掃描與連線」，填入 Gateway IP 與 `506`，按 **「測試讀取 FC04 (AI0–AI3)」** 確認能讀回 `4–20mA`（約 `819–4095` ADC）。
+   - 前往「感測器管理」，設定每顆感測器的**站號、通道、量程（3.0M）、空水高度、實際滿水高度（如 1.8M）、偏移量 Offset**。
+   - 前往「模擬測試控制台」，切換為 **「真實 Modbus TCP」**。
+4. **擴充 2–4 個水塔**：
+   - 直接在「感測器管理」勾選啟用槽位 2–4，可共接在同一台 4AI 模組（同站號不同通道）或獨立多台 4AI 模組（不同站號），系統會自動依站號合併批次讀取。
+
+---
+
+## 四、LILYGO T-Display-S3（1.9 吋）顯示器
+
+詳細編譯燒錄與配網步驟請參閱 [firmware/t-display-s3/README.md](firmware/t-display-s3/README.md)。
+
+---
+
+## 五、Lucky 反向代理與安全注意事項（例：`https://tank.mini.edu.kg`）
+1. **強密碼設定**：對外網開放前，請務必於 `docker-compose.yml` 修改 `ADMIN_PASSWORD`（或於網頁設定頁變更管理員密碼）。
+2. **SSL 與 WebSocket**：請於 Lucky 啟用 **HTTPS** 並保持 **WebSocket** 轉發開啟；容器已內建 `--proxy-headers` 支援，經 HTTPS 連線時會自動啟用 `Secure` Cookie 與瀏覽器原生系統通知（`Notification API`）。
+3. **登入防暴破保護**：後端 `POST /api/auth/login` 內建依來源 IP 的防暴力破解限流（5 分鐘內失敗 5 次鎖定 5 分鐘，回傳 `HTTP 429`）。
+4. **T-Display-S3 連線建議**：與飛牛同區網時建議填寫 `http://<飛牛NAS-IP>:8080`；若置於異地網路亦可直接填寫 `https://tank.mini.edu.kg`（韌體已支援自動切換 TLS）。
+
+---
+
+## 六、網頁警報通知說明
+- **頁內警示橫幅 + Toast + 可開關提示音 + 警報歷史紀錄**：在飛牛區網 **HTTP 與 HTTPS** 下皆可即時運作。
+- **瀏覽器系統通知（Notification API）**：受瀏覽器安全限制，將於 **HTTPS 或 `localhost`** 環境自動啟用。

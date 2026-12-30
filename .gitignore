@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# SQLite & runtime data
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+*.local
+
+# PlatformIO / Firmware
+firmware/t-display-s3/.pio/
+firmware/t-display-s3/.vscode/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.bkp
+.$*
+.vscode/
+.idea/
+.env

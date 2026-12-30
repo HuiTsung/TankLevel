@@ -1,0 +1,27 @@
+services:
+  tanklevel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tanklevel
+    restart: unless-stopped
+    ports:
+      - "${TANKLEVEL_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Taipei
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+      - DATA_DIR=/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
