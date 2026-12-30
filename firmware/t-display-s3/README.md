@@ -50,6 +50,6 @@
 4. 加入後每座水塔會顯示為一個 **濕度（`0–100%`）** 與 **漏水警報** 感測器，可在設定中開啟通知即可在 iPhone / Apple Watch 接收高低水位與斷線警報。
 5. （解除配對）若需重新配對 HomeKit，將裝置接電腦開序列埠監控（`115200` baud），輸入 `H` 後按 Enter 即可清除 HomeKit 配對紀錄。
 
-> 註：因整合 HomeSpan + TLS，本專案已附帶 `partitions_16mb.csv`（雙 3MB OTA 分區），並於 `platformio.ini` 鎖定 **`espressif32 @ 6.12.0`（Arduino Core 2.0.17）** 與 **`HomeSpan@^1.9.1`** 以確保與 `TFT_eSPI` 及 `WiFiManager` 相容。
+> 註：因整合 HomeSpan + TLS，本專案已採用官方 **`default_16MB.csv`**（雙 6.25MB OTA 分區），並於 `platformio.ini` 鎖定 **`espressif32 @ 6.12.0`（Arduino Core 2.0.17）** 與 **`HomeSpan@^1.9.1`** 以確保與 `TFT_eSPI` 及 `WiFiManager` 相容。
 >
 > **Windows 長路徑自動處理**：本專案已內建 [fix_win_paths.py](fix_win_paths.py)，編譯時會自動將路徑轉為 Windows 8.3 短路徑，避免多版本 `framework-arduinoespressif32` 並存時突破 Windows 32KB `CreateProcess` 命令列上限（不需手動刪除全域 PlatformIO 快取，開箱即編譯）。

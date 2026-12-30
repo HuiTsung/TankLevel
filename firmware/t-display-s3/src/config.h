@@ -4,7 +4,7 @@
 
 // LILYGO T-Display-S3 hardware pins
 static constexpr uint8_t PIN_POWER_ON = 15;   // Must drive HIGH for LCD power
-static constexpr uint8_t PIN_LCD_BL   = 38;   // Backlight PWM pin
+static constexpr uint8_t PIN_LCD_BL   = 38;   // Backlight control pin (digital HIGH/LOW)
 static constexpr uint8_t PIN_BTN_1    = 0;    // Left/Boot button: short=screen on/off, long(5s)=WiFi portal
 static constexpr uint8_t PIN_BTN_2    = 14;   // Right button: short=scan(1 tank)/view(multi), long(1s)=force scan
 
@@ -26,8 +26,7 @@ static constexpr uint32_t LONG_PRESS_MS = 5000;
 static constexpr uint32_t SCAN_HOLD_MS = 1000;
 static constexpr uint32_t DEBOUNCE_MS = 50;
 
-// Backlight brightness when screen is ON (0-255)
-static constexpr uint8_t BL_BRIGHTNESS_ON = 255;
+// Backlight is controlled via digitalWrite HIGH/LOW to match TFT_eSPI::init()
 
 // Apple HomeKit (HomeSpan) defaults
 // Set DEFAULT_HK_ENABLED to false (or set "0" in WiFiManager portal) on secondary displays

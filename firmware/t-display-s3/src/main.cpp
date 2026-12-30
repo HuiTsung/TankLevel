@@ -47,7 +47,7 @@ static void redraw();
 static void setScreenOn(bool on) {
     if (on == screenOn) return;
     if (!on) {
-        analogWrite(PIN_LCD_BL, 0);
+        digitalWrite(PIN_LCD_BL, LOW);
         ui.setDisplayPower(false);
         screenOn = false;
         Serial.println("[LCD] Screen OFF");
@@ -55,7 +55,7 @@ static void setScreenOn(bool on) {
         ui.setDisplayPower(true);
         screenOn = true;
         redraw();
-        analogWrite(PIN_LCD_BL, BL_BRIGHTNESS_ON);
+        digitalWrite(PIN_LCD_BL, HIGH);
         lastPollMs = 0; // Refresh immediately after wake
         Serial.println("[LCD] Screen ON");
     }
@@ -423,18 +423,19 @@ static void handleButtons() {
 
 void setup() {
     Serial.begin(115200);
+    delay(200);
+    Serial.println("\n[BOOT] TankLevel T-Display-S3 starting...");
 
     // Crucial for LILYGO T-Display-S3 battery/LCD power rail (do NOT pull LOW to turn off screen)
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
 
-    pinMode(PIN_LCD_BL, OUTPUT);
-    analogWrite(PIN_LCD_BL, BL_BRIGHTNESS_ON);
-
     pinMode(PIN_BTN_1, INPUT_PULLUP);
     pinMode(PIN_BTN_2, INPUT_PULLUP);
 
     ui.begin();
+    pinMode(PIN_LCD_BL, OUTPUT);
+    digitalWrite(PIN_LCD_BL, HIGH);
     loadConfig();
     ui.renderBoot("Initializing...", serverUrl.c_str());
 

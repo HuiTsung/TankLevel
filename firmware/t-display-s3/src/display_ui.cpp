@@ -23,7 +23,13 @@ void DisplayUI::begin() {
     _tft.setRotation(3);
     _tft.fillScreen(COL_BG);
     _spr.setColorDepth(16);
-    _spr.createSprite(SCREEN_W, SCREEN_H);
+    void* ptr = _spr.createSprite(SCREEN_W, SCREEN_H);
+    if (ptr == nullptr) {
+        Serial.println("[LCD] 16-bit sprite alloc failed, retrying 8-bit");
+        _spr.setColorDepth(8);
+        ptr = _spr.createSprite(SCREEN_W, SCREEN_H);
+    }
+    Serial.printf("[LCD] init ok, psram=%d, freeHeap=%u, sprite=%p\n", psramFound(), ESP.getFreeHeap(), ptr);
 }
 
 void DisplayUI::setDisplayPower(bool on) {
