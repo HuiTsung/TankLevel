@@ -96,6 +96,9 @@ void HomeKitBridge::begin(
     _tankCount = (uint8_t)constrain((int)tankCount, 1, 4);
 
     homeSpan.setLogLevel(0);
+    // Use dedicated HAP port to avoid conflicting with WiFiManager on port 80
+    // (Apple HomeKit discovers the port automatically via mDNS SRV record).
+    homeSpan.setPortNum(1201);
     homeSpan.setWifiCredentials(ssid, password);
     homeSpan.setPairingCode(pairingCode);
     homeSpan.begin(Category::Bridges, "TankLevel Bridge");

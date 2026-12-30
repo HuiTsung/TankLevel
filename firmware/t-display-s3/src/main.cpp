@@ -142,6 +142,11 @@ static void saveConfig(
 static void startConfigPortal(bool forcePortal) {
     WiFiManager wm;
     wm.setAPCallback([](WiFiManager* myWm) {
+        Serial.printf(
+            "[AP] Active SSID=%s IP=%s\n",
+            WiFi.softAPSSID().c_str(),
+            WiFi.softAPIP().toString().c_str()
+        );
         ui.renderPortal(AP_NAME, WiFi.softAPIP().toString().c_str());
         (void)myWm;
     });
@@ -165,28 +170,46 @@ static void startConfigPortal(bool forcePortal) {
     wm.addParameter(&pHkTanks);
     wm.addParameter(&pHkCode);
 
+    bool paramsSaved = false;
+    auto persistPortalParams = [&]() {
+        String newUrl = String(pServer.getValue());
+        uint32_t newPoll = (uint32_t)strtoul(pPoll.getValue(), nullptr, 10);
+        if (newPoll < MIN_POLL_SEC || newPoll > MAX_POLL_SEC) {
+            newPoll = DEFAULT_POLL_SEC;
+        }
+        bool newHkEn = (atoi(pHkEn.getValue()) != 0);
+        uint8_t newHkTanks = (uint8_t)constrain(atoi(pHkTanks.getValue()), 1, 4);
+        String newHkCode = String(pHkCode.getValue());
+        if (!newUrl.isEmpty()) {
+            saveConfig(newUrl, newPoll, newHkEn, newHkTanks, newHkCode);
+            paramsSaved = true;
+        }
+    };
+    wm.setSaveParamsCallback(persistPortalParams);
+
     bool ok = false;
     if (forcePortal) {
+        // Clear any stale STA connection or leftover SoftAP SSID from previous firmware
+        // so ESP32-S3 starts "TankLevel-Setup" cleanly without channel or port conflicts.
+        WiFi.softAPdisconnect(true);
+        WiFi.disconnect(false, false);
+        WiFi.mode(WIFI_OFF);
+        delay(150);
+        WiFi.mode(WIFI_AP_STA);
+        delay(150);
         ui.renderPortal(AP_NAME, "192.168.4.1");
         ok = wm.startConfigPortal(AP_NAME);
     } else {
+        WiFi.softAPdisconnect(true);
         ui.renderBoot("Connecting Wi-Fi...", "AP: TankLevel-Setup if failed");
         ok = wm.autoConnect(AP_NAME);
     }
 
-    String newUrl = String(pServer.getValue());
-    uint32_t newPoll = (uint32_t)strtoul(pPoll.getValue(), nullptr, 10);
-    if (newPoll < MIN_POLL_SEC || newPoll > MAX_POLL_SEC) {
-        newPoll = DEFAULT_POLL_SEC;
-    }
-    bool newHkEn = (atoi(pHkEn.getValue()) != 0);
-    uint8_t newHkTanks = (uint8_t)constrain(atoi(pHkTanks.getValue()), 1, 4);
-    String newHkCode = String(pHkCode.getValue());
-    if (!newUrl.isEmpty()) {
-        saveConfig(newUrl, newPoll, newHkEn, newHkTanks, newHkCode);
+    if (!paramsSaved) {
+        persistPortalParams();
     }
 
-    if (forcePortal && ok) {
+    if (forcePortal && (ok || paramsSaved)) {
         // Restart cleanly so HomeKit bridge topology reflects updated settings
         ui.renderBoot("Config Saved", "Restarting...");
         delay(800);
@@ -390,8 +413,13 @@ static void handleButtons() {
         if (!screenOn) {
             setScreenOn(true);
         }
-        startConfigPortal(true);
-        lastPollMs = 0;
+        // Set one-shot flag and reboot into a clean setup portal before HomeSpan starts
+        prefs.begin(NVS_NAMESPACE, false);
+        prefs.putBool("force_ap", true);
+        prefs.end();
+        ui.renderBoot("Entering Setup...", "AP: TankLevel-Setup");
+        delay(400);
+        ESP.restart();
     } else if (btn1Prev == LOW && b1 == HIGH) {
         if (!btn1LongHandled && (now - btn1DownMs >= DEBOUNCE_MS)) {
             setScreenOn(!screenOn);
@@ -437,9 +465,18 @@ void setup() {
     pinMode(PIN_LCD_BL, OUTPUT);
     digitalWrite(PIN_LCD_BL, HIGH);
     loadConfig();
+
+    // Check and clear one-shot portal flag requested by 5s hold on BTN1
+    prefs.begin(NVS_NAMESPACE, false);
+    bool forceAp = prefs.getBool("force_ap", false);
+    if (forceAp) {
+        prefs.putBool("force_ap", false);
+    }
+    prefs.end();
+
     ui.renderBoot("Initializing...", serverUrl.c_str());
 
-    startConfigPortal(false);
+    startConfigPortal(forceAp);
 
     if (hkEnabled && WiFi.status() == WL_CONNECTED) {
         char formattedPin[16];
