@@ -157,3 +157,45 @@ export interface TestModbusResult {
     current_ma: number;
   }> | null;
 }
+
+export interface AuthChallengeResponse {
+  locked: boolean;
+  retry_after_sec: number;
+  lock_scope: string;
+  pow_enabled: boolean;
+  challenge: string | null;
+  difficulty: number;
+  expires_at: number | null;
+  totp_required: boolean;
+}
+
+export interface ActiveLockout {
+  scope: 'ip' | 'global';
+  target: string;
+  strike_count: number;
+  locked_until: number;
+  retry_after_sec: number;
+}
+
+export interface AuthAuditLog {
+  id: number;
+  client_ip: string;
+  event_type: string;
+  detail: string;
+  created_at: number;
+}
+
+export interface SecurityStatusResponse {
+  is_default_password: boolean;
+  hash_scheme: string;
+  pow_enabled: boolean;
+  pow_base_difficulty: number;
+  totp_enabled: boolean;
+  active_lockouts: ActiveLockout[];
+  recent_logs: AuthAuditLog[];
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+}

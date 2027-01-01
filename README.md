@@ -99,9 +99,13 @@ python tools/modbus_simulator.py --port 15060 --slave-id 1,2 --mode static --ma 
 ---
 
 ## 五、Lucky 反向代理與安全注意事項（例：`https://tank.mini.edu.kg`）
-1. **強密碼設定**：對外網開放前，請務必於 `docker-compose.yml` 修改 `ADMIN_PASSWORD`（或於網頁設定頁變更管理員密碼）。
-2. **SSL 與 WebSocket**：請於 Lucky 啟用 **HTTPS** 並保持 **WebSocket** 轉發開啟；容器已內建 `--proxy-headers` 支援，經 HTTPS 連線時會自動啟用 `Secure` Cookie 與瀏覽器原生系統通知（`Notification API`）。
-3. **登入防暴破保護**：後端 `POST /api/auth/login` 內建依來源 IP 的防暴力破解限流（5 分鐘內失敗 5 次鎖定 5 分鐘，回傳 `HTTP 429`）。
+1. **強密碼設定**：對外網開放前，請務必於 `docker-compose.yml` 修改 `ADMIN_PASSWORD`（或於網頁設定頁變更管理員密碼）；新密碼須至少 8 碼且包含 2 種以上字元類型，系統會拒絕常見弱密碼，並在變更後強制登出其他裝置。
+2. **SSL 與 WebSocket**：請於 Lucky 啟用 **HTTPS** 並保持 **WebSocket** 轉發開啟；容器預設僅信任內網反向代理（`TRUSTED_PROXIES`）解析真實來源 IP，經 HTTPS 連線時會自動啟用 `Secure` Cookie 與瀏覽器原生系統通知（`Notification API`）。
+3. **多層防算力破解保護**：
+   - **記憶體困難雜湊（`scrypt`）**：`N=65536, r=8, p=1`（約 64 MiB RAM/次）大幅提高離線 GPU/ASIC 破解成本；舊版 `PBKDF2` 雜湊將於登入成功時自動無痛升級。
+   - **動態 PoW 運算挑戰（`LOGIN_POW_ENABLED=true`）**：登入前由瀏覽器完成一次性 SHA-256 Proof-of-Work（基礎 14 bits，異常嘗試自動提升至最高 20 bits），純 TypeScript 實作同時相容區網 HTTP 與 HTTPS，並在伺服器驗證密碼前阻擋高頻爆破與 DoS。
+   - **持久化遞增鎖定與全域防護**：限流狀態保存於 SQLite（重啟容器仍保留）；單一 IP 10 分鐘內失敗 5 次遞增鎖定（5 分 → 15 分 → 1 小時 → 24 小時），外網分散式攻擊 10 分鐘累計 15 次則啟動外網全域鎖定（區網私有 IP 不受影響）。
+   - **可選 TOTP 雙重驗證（2FA）**：可於「設定 → 安全與密碼」啟用，相容 Apple 密碼、Google Authenticator、Bitwarden 等驗證器 App，並可檢視近期登入安全稽核紀錄與手動解除鎖定。
 4. **T-Display-S3 連線建議**：與飛牛同區網時建議填寫 `http://<飛牛NAS-IP>:8080`；若置於異地網路亦可直接填寫 `https://tank.mini.edu.kg`（韌體已支援自動切換 TLS）。
 
 ---

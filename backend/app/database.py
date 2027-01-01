@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
@@ -7,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from .auth import hash_password
+from .auth import hash_password, verify_password
 
 RANGE_CONFIG: dict[str, tuple[int, int]] = {
     "1h": (3600, 0),          # raw points
@@ -104,6 +105,25 @@ class Database:
 
                     CREATE INDEX IF NOT EXISTS idx_alarm_events_created
                         ON alarm_events (created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS login_rate_state (
+                        scope_key TEXT PRIMARY KEY,
+                        failure_timestamps TEXT NOT NULL,
+                        strike_count INTEGER NOT NULL DEFAULT 0,
+                        locked_until REAL NOT NULL DEFAULT 0.0,
+                        updated_at REAL NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS auth_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        client_ip TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        detail TEXT NOT NULL,
+                        created_at REAL NOT NULL
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_auth_audit_created
+                        ON auth_audit_logs (created_at DESC);
                     """
                 )
 
@@ -124,6 +144,19 @@ class Database:
                     conn.execute(
                         "INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)",
                         (key, value),
+                    )
+
+                has_default_flag = conn.execute(
+                    "SELECT value FROM system_settings WHERE key = 'using_default_password'"
+                ).fetchone()
+                if has_default_flag is None:
+                    pwd_row = conn.execute(
+                        "SELECT value FROM system_settings WHERE key = 'admin_password_hash'"
+                    ).fetchone()
+                    is_default = verify_password("admin123", str(pwd_row["value"]) if pwd_row else "")
+                    conn.execute(
+                        "INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)",
+                        ("using_default_password", "1" if is_default else "0"),
                     )
 
                 existing_sensors = conn.execute("SELECT COUNT(*) FROM sensors").fetchone()[0]
@@ -170,6 +203,15 @@ class Database:
                     """,
                     (key, str(value)),
                 )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def delete_setting(self, key: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("DELETE FROM system_settings WHERE key = ?", (key,))
                 conn.commit()
             finally:
                 conn.close()
@@ -521,17 +563,229 @@ class Database:
             finally:
                 conn.close()
 
+    def get_rate_state(self, scope_key: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT scope_key, failure_timestamps, strike_count, locked_until, updated_at
+                    FROM login_rate_state WHERE scope_key = ?
+                    """,
+                    (scope_key,),
+                ).fetchone()
+                if not row:
+                    return None
+                try:
+                    ts_list = json.loads(row["failure_timestamps"])
+                    if not isinstance(ts_list, list):
+                        ts_list = []
+                except Exception:
+                    ts_list = []
+                return {
+                    "scope_key": str(row["scope_key"]),
+                    "failure_timestamps": [float(ts) for ts in ts_list],
+                    "strike_count": int(row["strike_count"]),
+                    "locked_until": float(row["locked_until"]),
+                    "updated_at": float(row["updated_at"]),
+                }
+            finally:
+                conn.close()
+
+    def upsert_rate_state(
+        self,
+        scope_key: str,
+        failure_timestamps: list[float],
+        strike_count: int,
+        locked_until: float,
+        updated_at: float,
+    ) -> None:
+        encoded = json.dumps([float(ts) for ts in failure_timestamps], separators=(",", ":"))
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO login_rate_state (
+                        scope_key, failure_timestamps, strike_count, locked_until, updated_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(scope_key) DO UPDATE SET
+                        failure_timestamps = excluded.failure_timestamps,
+                        strike_count = excluded.strike_count,
+                        locked_until = excluded.locked_until,
+                        updated_at = excluded.updated_at
+                    """,
+                    (scope_key, encoded, int(strike_count), float(locked_until), float(updated_at)),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def delete_rate_state(self, scope_key: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("DELETE FROM login_rate_state WHERE scope_key = ?", (scope_key,))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_active_lockouts(self, now: float) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT scope_key, strike_count, locked_until, updated_at
+                    FROM login_rate_state
+                    WHERE locked_until > ?
+                    ORDER BY locked_until DESC
+                    """,
+                    (float(now),),
+                ).fetchall()
+                return [
+                    {
+                        "scope_key": str(r["scope_key"]),
+                        "strike_count": int(r["strike_count"]),
+                        "locked_until": float(r["locked_until"]),
+                        "updated_at": float(r["updated_at"]),
+                    }
+                    for r in rows
+                ]
+            finally:
+                conn.close()
+
+    def clear_all_rate_states(self) -> int:
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute("DELETE FROM login_rate_state")
+                conn.commit()
+                return int(cur.rowcount)
+            finally:
+                conn.close()
+
+    def prune_rate_states(self, cutoff_ts: float, max_rows: int = 2000) -> int:
+        now = time.time()
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    """
+                    DELETE FROM login_rate_state
+                    WHERE locked_until <= ? AND updated_at < ?
+                    """,
+                    (now, float(cutoff_ts)),
+                )
+                deleted = int(cur.rowcount)
+                total = conn.execute("SELECT COUNT(*) FROM login_rate_state").fetchone()[0]
+                if total > max_rows:
+                    overflow = int(total - max_rows)
+                    cur2 = conn.execute(
+                        """
+                        DELETE FROM login_rate_state
+                        WHERE scope_key IN (
+                            SELECT scope_key FROM login_rate_state
+                            WHERE scope_key != '__global__'
+                            ORDER BY locked_until ASC, updated_at ASC
+                            LIMIT ?
+                        )
+                        """,
+                        (overflow,),
+                    )
+                    deleted += int(cur2.rowcount)
+                conn.commit()
+                return deleted
+            finally:
+                conn.close()
+
+    def insert_auth_audit(
+        self,
+        client_ip: str,
+        event_type: str,
+        detail: str,
+        created_at: Optional[float] = None,
+    ) -> dict[str, Any]:
+        ts = float(created_at if created_at is not None else time.time())
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    """
+                    INSERT INTO auth_audit_logs (client_ip, event_type, detail, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (client_ip[:64], event_type[:32], detail[:200], ts),
+                )
+                # Keep at most latest 200 audit rows to prevent unbounded growth
+                conn.execute(
+                    """
+                    DELETE FROM auth_audit_logs
+                    WHERE id NOT IN (
+                        SELECT id FROM auth_audit_logs ORDER BY id DESC LIMIT 200
+                    )
+                    """
+                )
+                conn.commit()
+                row_id = int(cur.lastrowid)
+            finally:
+                conn.close()
+        return {
+            "id": row_id,
+            "client_ip": client_ip[:64],
+            "event_type": event_type[:32],
+            "detail": detail[:200],
+            "created_at": ts,
+        }
+
+    def get_auth_audit_logs(self, limit: int = 30) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(200, int(limit)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT id, client_ip, event_type, detail, created_at
+                    FROM auth_audit_logs
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+                return [
+                    {
+                        "id": int(r["id"]),
+                        "client_ip": str(r["client_ip"]),
+                        "event_type": str(r["event_type"]),
+                        "detail": str(r["detail"]),
+                        "created_at": float(r["created_at"]),
+                    }
+                    for r in rows
+                ]
+            finally:
+                conn.close()
+
     def cleanup_old_data(self, retention_days: int) -> dict[str, int]:
-        cutoff = time.time() - max(1, int(retention_days)) * 86400
+        now = time.time()
+        cutoff = now - max(1, int(retention_days)) * 86400
         with self._lock:
             conn = self._connect()
             try:
                 cur_r = conn.execute("DELETE FROM readings WHERE recorded_at < ?", (cutoff,))
                 cur_a = conn.execute("DELETE FROM alarm_events WHERE created_at < ?", (cutoff,))
+                cur_audit = conn.execute(
+                    "DELETE FROM auth_audit_logs WHERE created_at < ?", (cutoff,)
+                )
+                cur_rate = conn.execute(
+                    "DELETE FROM login_rate_state WHERE locked_until <= ? AND updated_at < ?",
+                    (now, now - 86400),
+                )
                 conn.commit()
                 return {
                     "readings_deleted": int(cur_r.rowcount),
                     "alarms_deleted": int(cur_a.rowcount),
+                    "audit_deleted": int(cur_audit.rowcount),
+                    "rate_states_deleted": int(cur_rate.rowcount),
                 }
             finally:
                 conn.close()

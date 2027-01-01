@@ -27,3 +27,17 @@ PORT = int(os.getenv("PORT", "8080"))
 SCAN_COOLDOWN_SEC = 2.0
 SESSION_COOKIE_NAME = "tanklevel_session"
 SESSION_TTL_SEC = 7 * 24 * 3600
+
+# Security hardening settings
+TRUSTED_PROXIES = os.getenv(
+    "TRUSTED_PROXIES",
+    "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7",
+)
+LOGIN_POW_ENABLED = os.getenv("LOGIN_POW_ENABLED", "true").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+LOGIN_POW_BASE_DIFFICULTY = int(os.getenv("LOGIN_POW_BASE_DIFFICULTY", "14"))
+LOGIN_FAIL_DELAY_BASE_SEC = float(os.getenv("LOGIN_FAIL_DELAY_BASE_SEC", "0.4"))

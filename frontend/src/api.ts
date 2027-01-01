@@ -1,13 +1,16 @@
 import type {
   AlarmEvent,
+  AuthChallengeResponse,
   HistoryRange,
   HistoryResponse,
   MockSlotState,
+  SecurityStatusResponse,
   SensorConfig,
   SettingsResponse,
   StatusPayload,
   SystemSettings,
   TestModbusResult,
+  TotpSetupResponse,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -32,8 +35,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore json parse failure
     }
-    const err = new Error(detail) as Error & { status?: number };
+    const err = new Error(detail) as Error & { status?: number; retryAfter?: number };
     err.status = res.status;
+    const retryHeader = res.headers.get('Retry-After');
+    if (retryHeader) {
+      const parsed = Number.parseInt(retryHeader, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        err.retryAfter = parsed;
+      }
+    }
     throw err;
   }
 
@@ -51,10 +61,21 @@ export const api = {
     requestJson<{ events: AlarmEvent[] }>(`/api/alarms?limit=${limit}`),
 
   authMe: () => requestJson<{ authenticated: boolean }>('/api/auth/me'),
-  login: (password: string) =>
-    requestJson<{ authenticated: boolean; token?: string }>('/api/auth/login', {
+  getAuthChallenge: () => requestJson<AuthChallengeResponse>('/api/auth/challenge'),
+  login: (
+    password: string,
+    pow_challenge?: string | null,
+    pow_nonce?: string | null,
+    totp_code?: string | null
+  ) =>
+    requestJson<{ authenticated: boolean }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({
+        password,
+        ...(pow_challenge ? { pow_challenge } : {}),
+        ...(pow_nonce ? { pow_nonce } : {}),
+        ...(totp_code ? { totp_code } : {}),
+      }),
     }),
   logout: () =>
     requestJson<{ authenticated: boolean }>('/api/auth/logout', {
@@ -64,6 +85,29 @@ export const api = {
     requestJson<{ ok: boolean; message: string }>('/api/auth/password', {
       method: 'PUT',
       body: JSON.stringify({ current_password, new_password }),
+    }),
+  getSecurityStatus: () => requestJson<SecurityStatusResponse>('/api/auth/security'),
+  setupTotp: () =>
+    requestJson<TotpSetupResponse>('/api/auth/totp/setup', {
+      method: 'POST',
+    }),
+  enableTotp: (current_password: string, code: string) =>
+    requestJson<{ ok: boolean; message: string }>('/api/auth/totp/enable', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, code }),
+    }),
+  disableTotp: (current_password: string, code: string) =>
+    requestJson<{ ok: boolean; message: string }>('/api/auth/totp/disable', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, code }),
+    }),
+  revokeSessions: () =>
+    requestJson<{ ok: boolean; message: string }>('/api/auth/revoke-sessions', {
+      method: 'POST',
+    }),
+  clearLockouts: () =>
+    requestJson<{ ok: boolean; cleared: number }>('/api/auth/lockouts', {
+      method: 'DELETE',
     }),
 
   getSettings: () => requestJson<SettingsResponse>('/api/settings'),

@@ -16,6 +16,11 @@ services:
       - TZ=Asia/Taipei
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
       - DATA_DIR=/app/data
+      # 可選安全強化參數（已有安全預設值）
+      # - TRUSTED_PROXIES=127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
+      # - LOGIN_POW_ENABLED=true
+      # - LOGIN_POW_BASE_DIFFICULTY=14
+      # - LOGIN_FAIL_DELAY_BASE_SEC=0.4
     healthcheck:
       test:
         [

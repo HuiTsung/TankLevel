@@ -71,10 +71,17 @@
 ### 4.2 驗證端點
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| POST | `/api/auth/login` | 驗證管理員密碼，核發 HttpOnly Session Cookie |
+| GET | `/api/auth/challenge` | 取得單次 PoW 挑戰、鎖定狀態與是否需要 2FA |
+| POST | `/api/auth/login` | 驗證 PoW、管理員密碼（及 TOTP 2FA），核發 HttpOnly Session Cookie |
 | POST | `/api/auth/logout` | 清除 Session Cookie |
 | GET | `/api/auth/me` | 查詢目前驗證狀態 |
-| PUT | `/api/auth/password` | 修改管理員密碼（需登入） |
+| PUT | `/api/auth/password` | 修改管理員密碼（需登入、驗強度並輪替登入金鑰） |
+| GET | `/api/auth/security` | 查詢安全防護狀態、活躍鎖定與近期稽核紀錄（需登入） |
+| POST | `/api/auth/totp/setup` | 產生待啟用 TOTP 2FA 金鑰與 `otpauth://` URI（需登入） |
+| POST | `/api/auth/totp/enable` | 驗證密碼與 6 碼 TOTP 並啟用 2FA（需登入） |
+| POST | `/api/auth/totp/disable` | 驗證密碼與 6 碼 TOTP 並停用 2FA（需登入） |
+| POST | `/api/auth/revoke-sessions` | 輪替登入金鑰，強制登出其他裝置（需登入） |
+| DELETE | `/api/auth/lockouts` | 手動解除所有 IP 與全域鎖定（需登入） |
 
 ### 4.3 管理員受保護端點（需 Session Cookie 或 Bearer Token）
 | 方法 | 路徑 | 說明 |
@@ -119,11 +126,13 @@
   - `30d`：7200 秒（2 小時）平均
 
 ## 6. 安全性與飛牛 Docker 佈署
-- 密碼採標準庫 `PBKDF2-HMAC-SHA256`（隨機 salt）雜湊儲存。
-- 登入防暴力破解限流：`POST /api/auth/login` 依來源 IP（支援 `X-Forwarded-For` / `X-Real-IP`）限制 5 分鐘內連續失敗 5 次即鎖定 5 分鐘（回傳 `HTTP 429` 與 `Retry-After`）。
-- Session token 採 `HMAC-SHA256` 簽章，效期 7 天；Cookie 設定 `HttpOnly`、`SameSite=Lax`，`Secure` 依請求協定與 `X-Forwarded-Proto` 自動決定（同時相容 Lucky HTTPS 與飛牛區網 HTTP）。
-- Uvicorn 啟動加上 `--proxy-headers --forwarded-allow-ips "*"` 以正確解析 Lucky 反向代理標頭。
-- Docker 掛載 `./data:/app/data`，預設埠 `8080`，時區 `Asia/Taipei`，初始密碼由 `ADMIN_PASSWORD` 環境變數指定（預設 `admin123`，對外網開放時務必更換為強密碼）。
+- **記憶體困難雜湊**：密碼採標準庫 `scrypt`（`N=65536, r=8, p=1`，約 64 MiB RAM/次，隨機 salt）儲存，抵抗 GPU/ASIC 離線破解；舊版 `PBKDF2-HMAC-SHA256` 雜湊將於登入成功時自動升級。
+- **防算力挑戰與並發限制**：`POST /api/auth/login` 預設啟用一次性 HMAC 簽章 SHA-256 Proof-of-Work（基礎 14 bits，依失敗次數動態升至 20 bits），並以 `asyncio.Semaphore(2)` 限制密碼驗證並發與執行緒卸載，防止 CPU/記憶體耗盡攻擊。
+- **持久化遞增鎖定與全域防分散爆破**：限流狀態保存於 SQLite `login_rate_state`（重啟容器不重置）。單一 IP 10 分鐘內失敗 5 次遞增鎖定（5 分 → 15 分 → 1 小時 → 24 小時）；外網來源 10 分鐘累計 15 次則鎖定外網全域（私有區網 IP 不受影響），並記錄 `auth_audit_logs` 安全稽核紀錄。
+- **反偽造代理 IP 解析**：Uvicorn `--forwarded-allow-ips` 與後端 `get_client_ip` 僅信任 `TRUSTED_PROXIES`（預設本機與 RFC1918/ULA 網段），並由右向左擷取 `X-Forwarded-For` 第一個非受信任 IP。
+- **強密碼、Session 輪替與 TOTP 2FA**：新密碼須 ≥ 8 碼、含 2 種以上字元類型且不得為常見弱密碼；變更密碼或啟用 2FA 時自動輪替 `session_secret` 踢出其他裝置。支援標準 RFC 6238 TOTP（含防重放）。
+- **安全標頭與 Cookie**：所有回應加上 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Permissions-Policy`；`/api/auth/*` 加上 `Cache-Control: no-store`。Session token 採 `HMAC-SHA256` 簽章（含 `jti`），Cookie 設定 `HttpOnly`、`SameSite=Lax`，`Secure` 依請求協定與 `X-Forwarded-Proto` 自動決定。登入 JSON 回應不再暴露原始 token。
+- Docker 掛載 `./data:/app/data`，預設埠 `8080`，時區 `Asia/Taipei`，初始密碼由 `ADMIN_PASSWORD` 環境變數指定（預設 `admin123`，若仍為預設密碼將於後端日誌與網頁設定頁警示）。
 
 ## 7. LILYGO T-Display-S3 韌體設計
 - 開發框架：PlatformIO + Arduino（ESP32-S3，1.9" ST7789V 170×320 8-bit Parallel）。

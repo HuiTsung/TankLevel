@@ -5,16 +5,31 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .auth import validate_password_strength
+
 ASCII_LABEL_RE = re.compile(r"^[ -~]{1,10}$")
 
 
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
+    pow_challenge: Optional[str] = Field(default=None, max_length=512)
+    pow_nonce: Optional[str] = Field(default=None, max_length=64)
+    totp_code: Optional[str] = Field(default=None, max_length=16)
 
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=4, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+
+class TotpActionRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=6, max_length=16)
 
 
 class SystemSettingsUpdate(BaseModel):
